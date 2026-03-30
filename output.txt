@@ -1,0 +1,1060 @@
+SignBridge
+Real-Time Accessibility for Online Meetings
+Complete System Design · Architecture · AI Pipeline
+Phase-by-Phase Implementation Roadmap
+Extension Manifest · Pseudocode · API Reference
+Privacy Design · Scaling Strategy · Risk Analysis
+Target Platforms:
+Google Meet Web · Zoom Web · Microsoft Teams Web
+Version 1.0  ·  March 2026
+
+SignBridge — Implementation Document
+Page 2
+Table of Contents
+1. System Overview & Architecture ..................................... 3
+2. Tech Stack ......................................................... 4
+3. Folder Structure ................................................... 5
+4. Chrome Extension Manifest .......................................... 6
+5. AI Model Pipeline .................................................. 7
+6. WebSocket Event Format ............................................. 8
+7. API Endpoints ...................................................... 9
+8. Database Schema ................................................... 10
+9. Privacy & Consent Design .......................................... 11
+10. Scaling Strategy ................................................. 12
+11. Risk Analysis .................................................... 13
+■■ PHASE IMPLEMENTATION FILES ■■
+12. Phase 1 — MVP Alpha (Weeks 1–4) .................................. 14
+13. Phase 2 — Feature Complete (Weeks 5–8) ........................... 17
+14. Phase 3 — Beta Launch (Weeks 9–12) ............................... 20
+15. Phase 4 — Production v1.0 (Weeks 13–20) .......................... 23
+■■ PSEUDOCODE & SEQUENCES ■■
+16. Sign-to-Text Pipeline Pseudocode ................................. 26
+17. Overlay Injection Pseudocode ..................................... 27
+18. Sequence Diagrams (Described) .................................... 28
+19. Future Enhancements .............................................. 29
+20. Deployment Architecture .......................................... 30
+
+SignBridge — Implementation Document
+Page 3
+1 · System Overview & Architecture
+What is SignBridge?
+SignBridge is a production-ready browser extension that overlays on Zoom Web, Google Meet, and
+Microsoft Teams Web to enable real-time communication between deaf, mute, and hearing users. It
+converts sign language, speech, and text into each other with low latency, without modifying the underlying
+meeting service.
+Core Architecture Layers
+Layer
+Components
+Responsibility
+Browser Extension
+Content scripts, Overlay UI, Platform adapters, WS
+client
+Capture media, inject UI, relay data
+API Gateway
+FastAPI, JWT auth, rate limiter
+Route requests, enforce consent
+Microservices
+STT, SLR, TTS, SL Render, Session Manager
+Isolated AI conversion services
+AI Pipeline
+Whisper, MediaPipe+GNN, mT5/NLLB, Coqui TTS
+Real-time inference
+Data Layer
+PostgreSQL, Redis, S3
+Persistence, WS state, landmark storage
+Infrastructure
+Docker, Kubernetes, AWS EKS, GitHub Actions
+Deployment & scaling
+Key Design Principles
+■ Non-invasive overlay: The extension never modifies meeting platform code. It injects a shadow
+DOM overlay above the meeting UI.
+■ Privacy-first: Raw video never leaves the device. Only 543 3D landmark points from MediaPipe are
+transmitted.
+■ Modular adapters: Each platform (Meet, Zoom, Teams) has a ~200-line adapter file. Adding a new
+platform = one new file.
+■ Hybrid caption strategy: DOM caption reading is attempted first; tab audio capture is the fallback.
+■ Individual installation: Each participant installs and controls their own extension independently.
+
+SignBridge — Implementation Document
+Page 4
+2 · Tech Stack
+Layer
+Technology
+Reason
+Extension
+TypeScript + Webpack + Chrome MV3
+Type safety, tree-shaking, modern extension API
+Overlay UI
+React 18 + Tailwind CSS
+Component reuse across panels
+WebSocket
+Socket.IO (client + server)
+Rooms, namespaces, auto-reconnect
+API Gateway
+FastAPI (Python 3.11)
+Async, fast, native Pydantic validation
+STT
+OpenAI Whisper (self-hosted)
+Multilingual, Tamil + English, offline capable
+Sign Recognition
+MediaPipe Holistic + GNN (PyTorch)
+Landmark extraction + gesture classification
+NLP / Translation
+Meta NLLB-200 / mT5
+200-language coverage including Tamil
+TTS
+Coqui TTS / ElevenLabs API
+Open source fallback + quality cloud option
+Sign Avatar
+Three.js + precomputed keyframes
+Low-latency avatar rendering in browser
+Primary DB
+PostgreSQL 15
+Sessions, consent logs, user prefs
+Cache / WS State
+Redis 7
+Pub/sub for multi-node WS, session cache
+Object Storage
+AWS S3
+Anonymised landmark archives
+Container Orchestration
+Docker + Kubernetes (AWS EKS)
+Independent microservice scaling
+CI/CD
+GitHub Actions
+Lint, test, build, deploy on push
+Monitoring
+Prometheus + Grafana
+Latency, GPU utilisation, error rates
+
+SignBridge — Implementation Document
+Page 5
+3 · Folder Structure
+signbridge/
+■■■ extension/
+■   ■■■ manifest.json
+■   ■■■ webpack.config.ts
+■   ■■■ src/
+■       ■■■ background/          # MV3 service worker
+■       ■■■ content/
+■       ■   ■■■ index.ts         # Entry + platform detect
+■       ■   ■■■ adapters/
+■       ■   ■   ■■■ google-meet.ts
+■       ■   ■   ■■■ zoom-web.ts
+■       ■   ■   ■■■ teams-web.ts
+■       ■   ■■■ capture/
+■       ■   ■   ■■■ audio.ts     # tabCapture + getUserMedia
+■       ■   ■   ■■■ video.ts     # Webcam + landmark extract
+■       ■   ■■■ overlay/
+■       ■       ■■■ OverlayApp.tsx
+■       ■       ■■■ CaptionPanel.tsx
+■       ■       ■■■ SignerPanel.tsx
+■       ■       ■■■ AvatarPanel.tsx
+■       ■       ■■■ ControlBar.tsx
+■       ■       ■■■ ConsentBanner.tsx
+■       ■■■ popup/               # Extension popup / settings
+■       ■■■ ws/                  # WebSocket client + event types
+■■■ backend/
+■   ■■■ gateway/                 # FastAPI API gateway
+■   ■   ■■■ main.py
+■   ■   ■■■ auth.py              # JWT + consent middleware
+■   ■   ■■■ routes/
+■   ■■■ services/
+■   ■   ■■■ stt/                 # Whisper microservice
+■   ■   ■■■ slr/                 # Sign language recognition
+■   ■   ■■■ tts/                 # Text-to-speech
+■   ■   ■■■ sl_render/           # Avatar generation
+■   ■   ■■■ session/             # Room + user management
+■   ■■■ models/                  # Shared Pydantic schemas
+■   ■■■ infra/
+■       ■■■ docker-compose.yml
+■       ■■■ k8s/
+■       ■■■ terraform/
+■■■ ai/
+■   ■■■ sign_recognition/
+■   ■   ■■■ landmark_extractor.py
+■   ■   ■■■ gnn_model.py
+■   ■   ■■■ gloss_to_text.py
+■   ■■■ whisper_server/
+
+SignBridge — Implementation Document
+Page 6
+■   ■■■ tts_server/
+■■■ docs/
+    ■■■ architecture.md
+    ■■■ privacy.md
+    ■■■ api.md
+
+SignBridge — Implementation Document
+Page 7
+4 · Chrome Extension Manifest (MV3)
+The extension uses Manifest V3 — the current Chrome standard. Key permissions and host patterns:
+{
+  "manifest_version": 3,
+  "name": "SignBridge",
+  "version": "1.0.0",
+  "description": "Real-time accessibility overlay for online meetings",
+  "permissions": [
+    "activeTab", "scripting", "tabCapture",
+    "storage", "identity", "offscreen"
+  ],
+  "host_permissions": [
+    "https://meet.google.com/*",
+    "https://*.zoom.us/*",
+    "https://teams.microsoft.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [{
+    "matches": [
+      "https://meet.google.com/*",
+      "https://*.zoom.us/wc/*",
+      "https://teams.microsoft.com/*"
+    ],
+    "js": ["content.js"],
+    "css": ["overlay.css"],
+    "run_at": "document_idle"
+  }],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": { "48": "icons/icon48.png" }
+  },
+  "web_accessible_resources": [{
+    "resources": ["overlay.js", "avatar-worker.js", "assets/*"],
+    "matches": ["<all_urls>"]
+  }]
+}
+Permission Rationale
+Permission
+Why needed
+tabCapture
+Capture tab audio as STT fallback when DOM captions unavailable
+scripting
+Inject content scripts dynamically after platform detection
+
+SignBridge — Implementation Document
+Page 8
+offscreen
+Run MediaPipe in offscreen document for video processing in MV3
+storage
+Persist user preferences (language, voice, avatar on/off)
+identity
+OAuth for session linking across participants
+
+SignBridge — Implementation Document
+Page 9
+5 · AI Model Pipeline
+Pipeline A — Speech → Text (STT)
+■ 1. Tab audio captured via chrome.tabCapture or DOM MutationObserver
+■ 2. Chunked into 3-second sliding windows with 500ms overlap
+■ 3. Sent as base64 PCM chunks over WebSocket to STT microservice
+■ 4. Whisper large-v3 performs multilingual transcription (en/ta)
+■ 5. Confidence score attached; low-confidence segments flagged in UI
+■ 6. Transcript emitted as caption_event over WebSocket to all participants
+Pipeline B — Sign Language → Text (SLR)
+■ 1. Webcam stream captured via navigator.mediaDevices.getUserMedia
+■ 2. MediaPipe Holistic runs in offscreen document, extracting 543 3D landmarks
+■ 3. Raw video NEVER transmitted — only landmark coordinate arrays
+■ 4. 30-frame sliding windows sent to SLR microservice over WebSocket
+■ 5. GNN (Graph Neural Network) classifies gesture sequence → ISL/ASL gloss tokens
+■ 6. Gloss buffer accumulates; sentence boundary detection triggers translation
+■ 7. mT5 translates gloss sequence → natural language (en/ta)
+■ 8. Result emitted as sign_event with confidence indicator
+Pipeline C — Text → Speech (TTS)
+■ 1. Typed message or translated sign text sent as tts_request event
+■ 2. Coqui TTS synthesises audio (language + voice preference respected)
+■ 3. Audio stream returned as WebAudio-compatible chunks
+■ 4. Extension plays audio via Web Audio API in recipient's browser
+Pipeline D — Text/Speech → Sign Avatar
+■ 1. Natural language text tokenised and mapped to gloss sequence via rule-based + ML lookup
+■ 2. Gloss sequence mapped to precomputed skeleton keyframe animations
+■ 3. Three.js avatar in SignerPanel renders animation at 30fps
+■ 4. Avatar speed adjustable by recipient (0.5x–2x)
+Model Specifications
+Model
+Task
+Size
+Latency Target
+Language
+Whisper large-v3
+STT
+1.5 GB
+< 800ms
+en, ta + 98 others
+
+SignBridge — Implementation Document
+Page 10
+MediaPipe Holistic
+Landmark extraction
+~50 MB
+< 30ms/frame
+Agnostic
+Custom GNN
+Gesture → gloss
+~80 MB
+< 100ms
+ISL, ASL
+mT5-base
+Gloss → text
+580 MB
+< 300ms
+en, ta
+NLLB-200
+Cross-language NLP
+600 MB
+< 400ms
+200 languages
+Coqui TTS
+Text → speech
+~200 MB
+< 500ms
+en, ta
+
+SignBridge — Implementation Document
+Page 11
+6 · WebSocket Event Format
+Event: caption_event
+{ "type": "caption_event",
+  "session_id": "room_abc123",
+  "user_id": "u_xyz",
+  "source": "whisper" | "dom" | "sign",
+  "lang": "en" | "ta",
+  "text": "I can hear you now",
+  "confidence": 0.93,
+  "timestamp": 1711800000000 }
+Event: sign_event
+{ "type": "sign_event",
+  "session_id": "room_abc123",
+  "user_id": "u_xyz",
+  "gloss": "HELLO MY NAME ALICE",
+  "text": "Hello, my name is Alice",
+  "confidence": 0.87,
+  "timestamp": 1711800000000 }
+Event: avatar_frame
+{ "type": "avatar_frame",
+  "session_id": "room_abc123",
+  "keyframes": [ ... ],
+  "gloss": "HELLO MY NAME ALICE",
+  "duration_ms": 2400 }
+Event: tts_event
+{ "type": "tts_event",
+  "session_id": "room_abc123",
+  "audio_url": "wss://cdn.signbridge.io/tts/chunk_001",
+  "text": "I can hear you now",
+  "voice": "en-female-1" }
+
+SignBridge — Implementation Document
+Page 12
+7 · API Endpoints
+Method
+Endpoint
+Description
+POST
+/api/v1/sessions
+Create a new meeting session
+GET
+/api/v1/sessions/{id}
+Get session metadata + participants
+DELETE
+/api/v1/sessions/{id}
+End session, archive landmarks
+POST
+/api/v1/consent
+Record user consent with timestamp
+GET
+/api/v1/consent/{user_id}
+Retrieve consent status
+POST
+/api/v1/stt/stream
+Open STT WebSocket stream
+POST
+/api/v1/slr/landmarks
+Submit landmark batch for classification
+POST
+/api/v1/tts/synthesise
+Synthesise text to audio
+POST
+/api/v1/avatar/keyframes
+Get sign animation keyframes for gloss
+GET
+/api/v1/languages
+List supported languages
+GET
+/api/v1/health
+Service health + model readiness
+WS
+/ws/session/{id}
+Main session WebSocket room
+
+SignBridge — Implementation Document
+Page 13
+8 · Database Schema
+-- PostgreSQL schema
+CREATE TABLE sessions (
+  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  platform     TEXT NOT NULL,     -- 'google_meet' | 'zoom' | 'teams'
+  created_at   TIMESTAMPTZ DEFAULT now(),
+  ended_at     TIMESTAMPTZ,
+  room_url     TEXT,
+  languages    TEXT[] DEFAULT ARRAY['en']
+);
+CREATE TABLE participants (
+  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  session_id   UUID REFERENCES sessions(id) ON DELETE CASCADE,
+  user_id      TEXT NOT NULL,
+  role         TEXT DEFAULT 'participant', -- 'deaf' | 'hearing' | 'mute'
+  joined_at    TIMESTAMPTZ DEFAULT now(),
+  left_at      TIMESTAMPTZ,
+  lang_pref    TEXT DEFAULT 'en'
+);
+CREATE TABLE consent_logs (
+  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id      TEXT NOT NULL,
+  session_id   UUID REFERENCES sessions(id),
+  consented_at TIMESTAMPTZ DEFAULT now(),
+  revoked_at   TIMESTAMPTZ,
+  consent_type TEXT,  -- 'audio' | 'video_landmarks' | 'text'
+  ip_hash      TEXT   -- hashed, not raw
+);
+CREATE TABLE caption_events (
+  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  session_id   UUID REFERENCES sessions(id),
+  user_id      TEXT,
+  source       TEXT,  -- 'whisper' | 'dom' | 'sign'
+  lang         TEXT,
+  text         TEXT,
+  confidence   FLOAT,
+  created_at   TIMESTAMPTZ DEFAULT now()
+);
+-- Auto-delete landmarks after 24h (privacy policy)
+CREATE TABLE landmark_batches (
+  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  session_id   UUID,
+  user_id      TEXT,
+  landmarks    JSONB,
+  created_at   TIMESTAMPTZ DEFAULT now()
+);
+SELECT cron.schedule('delete-landmarks','0 * * * *',
+
+SignBridge — Implementation Document
+Page 14
+  $$DELETE FROM landmark_batches WHERE created_at < now()-interval '24h'$$);
+
+SignBridge — Implementation Document
+Page 15
+9 · Privacy & Consent Design
+Data Minimisation Architecture
+Data Type
+Transmitted?
+Stored?
+Retention
+Raw webcam video
+Never
+Never
+N/A — extracted locally
+MediaPipe landmarks (543
+points)
+Yes
+(encrypted)
+Yes
+24 hours then auto-delete
+Audio chunks
+Yes
+(encrypted)
+No
+Processed in memory only
+Transcript text
+Yes
+Yes
+(session
+log)
+30 days (configurable)
+Typed messages
+Yes
+Yes
+(session
+log)
+30 days (configurable)
+IP address
+Hashed only
+Hashed
+only
+90 days
+Consent Flow
+■ Step 1 — First activation: ConsentBanner component displays clearly what data will be captured
+(audio, landmark arrays, typed text) in the user's language.
+■ Step 2 — Granular opt-in: Users choose individual permissions — they can enable captions but
+disable sign recognition.
+■ Step 3 — Logged: Consent is written to consent_logs with user ID, timestamp, and consent_type.
+■ Step 4 — Revokable: The overlay Control Bar has a one-click revoke that stops all capture
+immediately and logs revoked_at.
+■ Step 5 — No-archive mode: Users can opt out of all storage — processing happens in-memory only.
+Compliance Checklist
+■ GDPR Article 7 — freely given, specific, informed consent ✓
+■ PDPA (India) — data minimisation and purpose limitation ✓
+■ No raw biometric data (full face/body) ever stored ✓
+■ All transmissions encrypted (TLS 1.3 + WSS) ✓
+■ Right to erasure — DELETE /api/v1/user/{id}/data endpoint ✓
+
+SignBridge — Implementation Document
+Page 16
+10 · Scaling Strategy
+Kubernetes Deployment Architecture
+Service
+Instance Type
+Min
+Pods
+Max
+Pods
+Scale Trigger
+API Gateway
+t3.medium
+2
+10
+CPU > 70%
+STT (Whisper)
+g4dn.xlarge (GPU)
+1
+8
+Queue depth > 5
+SLR (Sign
+Recognition)
+g4dn.xlarge (GPU)
+1
+6
+Queue depth > 3
+TTS
+t3.large
+1
+6
+CPU > 60%
+SL Avatar Render
+t3.medium
+1
+4
+Request count
+Session Manager
+t3.small
+2
+8
+WebSocket connections
+Redis
+cache.r6g.large
+1
+3
+Memory > 70%
+PostgreSQL
+db.r6g.large
+1
+primary
++ 1 read
+replica
+-
+Manual
+Cost Optimisation
+■ GPU inference pods use Spot Instances — 70% cost reduction; fallback to On-Demand on
+interruption.
+■ TTS audio chunks cached in Redis for 60s — repeated phrases served from cache without
+re-synthesis.
+■ CDN-delivered avatar keyframe bundles reduce backend bandwidth by ~60%.
+■ Whisper inference batches multiple short clips — GPU utilisation > 80% at scale.
+■ WebSocket connections maintain state in Redis — any session node can serve any user.
+
+SignBridge — Implementation Document
+Page 17
+11 · Risk Analysis
+Risk
+Likelihood
+Impact
+Mitigation
+Meeting platforms change
+DOM selectors
+High
+High
+Version-pinned adapters + weekly health checks + audio
+fallback
+Sign model accuracy too low
+for production
+Medium
+High
+Confidence threshold UI + manual correction +
+continuous fine-tuning
+Latency > 2s degrades
+usability
+Medium
+High
+Edge inference with ONNX + Redis caching + CDN for
+TTS audio
+Chrome MV3 restricts
+tabCapture
+High
+Medium
+Offscreen document workaround + background service
+worker relay
+Privacy regulatory challenge
+Low–Mediu
+m
+High
+Landmark-only architecture + explicit consent logging +
+data deletion
+ISL dataset bias (ASL-heavy
+models)
+High
+Medium
+Prioritise ISL corpus from Phase 2, community data
+partnerships
+WebSocket overload at scale
+Low
+High
+Redis pub/sub + horizontal WS node scaling + connection
+pooling
+Browser extension store
+rejection
+Medium
+Medium
+Pre-submission review + user consent documentation +
+privacy policy URL
+
+SignBridge — Implementation Document
+Page 18
+Phase 1
+MVP Alpha  ·  Weeks 1–4
+Objectives
+■ Prove the extension can inject a non-invasive overlay on Google Meet.
+■ Deliver working speech-to-text captions via DOM reading + Whisper fallback.
+■ Establish WebSocket infrastructure for real-time event relay.
+■ Implement consent banner and basic accessibility dashboard.
+Extension scaffolding
+■ Initialise TypeScript + Webpack project with MV3 manifest
+■ Set up Shadow DOM overlay injection with pointer-events: none
+■ Implement Google Meet platform adapter (DOM selector map)
+■ Add MutationObserver for live caption element monitoring
+Backend infrastructure
+■ FastAPI gateway with JWT auth and CORS configuration
+■ Socket.IO server with session namespaces
+■ Whisper STT microservice (cloud API in Phase 1, self-hosted in Phase 3)
+■ PostgreSQL + Redis setup with Docker Compose
+UI — Overlay
+■ CaptionPanel: scrolling transcript with speaker labels
+■ ControlBar: language toggle (en/ta), mute, settings
+■ ConsentBanner: first-run data collection disclosure
+■ Confidence indicator bar (colour-coded: green > 0.85, amber > 0.70, red < 0.70)
+Audio pipeline
+■ tabCapture integration in background service worker
+■ 3-second chunking with 500ms overlap
+■ WS relay to STT service with base64 PCM encoding
+Deliverables
+■ ✓ Chrome extension installable from local directory (developer mode)
+■ ✓ Google Meet overlay showing live captions
+■ ✓ WebSocket server handling multi-user sessions
+■ ✓ Consent flow logged to PostgreSQL
+■ ✓ Unit tests for adapter selector map (>80% coverage)
+
+SignBridge — Implementation Document
+Page 19
+Phase 1.md — Phase Markdown File
+# Phase 1 — MVP Alpha
+## Weeks 1–4
+### Goals
+- Chrome extension scaffold with MV3 manifest
+- Google Meet adapter: DOM caption reader
+- WebSocket infrastructure (FastAPI + Socket.IO)
+- Whisper STT via cloud API
+- Overlay UI: CaptionPanel + ControlBar + ConsentBanner
+- PostgreSQL + Redis via Docker Compose
+### Sprint Breakdown
+**Week 1:** Repo setup, manifest, Webpack config, Shadow DOM injection
+**Week 2:** Google Meet adapter, MutationObserver, caption relay
+**Week 3:** FastAPI gateway, Socket.IO rooms, Whisper integration
+**Week 4:** Overlay UI components, consent flow, end-to-end test
+### Acceptance Criteria
+- Caption appears within 1.5s of speech on Google Meet
+- Consent logged in DB with timestamp
+- Extension installs without errors in Chrome 120+
+- No modification to meeting platform DOM detected
+### Tech Decisions
+- Use OpenAI Whisper API (cloud) to avoid GPU setup cost in MVP
+- Shadow DOM isolation prevents CSS bleed from meeting platform
+- Socket.IO chosen over raw WS for built-in room management
+### Definition of Done
+- End-to-end demo: speech in Meet tab -> caption in overlay
+- PR reviewed + merged to main
+- Docker Compose stack runs with single command
+
+SignBridge — Implementation Document
+Page 20
+Phase 2
+Feature Complete  ·  Weeks 5–8
+Objectives
+■ Add real-time sign language recognition via MediaPipe + GNN.
+■ Integrate Text-to-Speech so typed text is spoken aloud.
+■ Extend to Zoom Web platform.
+■ Add Tamil language support across all pipelines.
+Sign Language Recognition
+■ MediaPipe Holistic in Chrome offscreen document (MV3-compliant)
+■ 30-frame sliding window landmark batching
+■ GNN model training on ISL + ASL dataset (PyTorch)
+■ Gloss buffer with sentence boundary detection
+■ mT5 gloss-to-text translation for en and ta
+Text-to-Speech
+■ Coqui TTS server deployment (Docker container)
+■ Voice selection: male/female per language
+■ Web Audio API playback in recipient browser
+■ tts_event WebSocket relay with audio URL
+Zoom Web adapter
+■ Identify Zoom Web DOM selectors for caption container
+■ Handle Zoom's iframe-based layout for overlay positioning
+■ Test with Zoom Web (zoom.us/wc/*) URL pattern
+Tamil language
+■ Whisper ta locale configuration
+■ NLLB-200 Tamil translation path
+■ Coqui TTS Tamil voice model
+■ UI localisation strings (en + ta)
+Deliverables
+■ ✓ Sign language recognition pipeline end-to-end (webcam → caption)
+■ ✓ TTS playback working for typed messages
+■ ✓ Zoom Web adapter passing all adapter tests
+■ ✓ Tamil captions and TTS output verified by native speaker
+
+SignBridge — Implementation Document
+Page 21
+■ ✓ Confidence indicator showing SLR confidence scores
+Phase 2.md — Phase Markdown File
+# Phase 2 — Feature Complete
+## Weeks 5–8
+### Goals
+- Sign language recognition: MediaPipe + GNN + mT5
+- Text-to-speech via Coqui TTS
+- Zoom Web adapter
+- Tamil language support (STT + TTS + NLP)
+### Sprint Breakdown
+**Week 5:** MediaPipe offscreen doc, landmark extraction, WS relay
+**Week 6:** GNN model training, gloss buffer, mT5 translation
+**Week 7:** Coqui TTS server, Web Audio API, tts_event relay
+**Week 8:** Zoom adapter, Tamil locale, integration testing
+### Acceptance Criteria
+- SLR pipeline produces text within 2s of gesture completion
+- TTS plays within 500ms of typed message submission
+- Zoom overlay positions correctly above meeting video grid
+- Tamil STT accuracy >= 80% on test dataset
+### Model Notes
+- GNN trained on PHOENIX-2014T + custom ISL dataset
+- mT5-base chosen over mT5-large for latency vs accuracy tradeoff
+- Coqui TTS uses VITS architecture for natural prosody
+### Privacy Milestone
+- Confirm MediaPipe runs fully client-side in offscreen doc
+- Landmark arrays sent; raw frames confirmed not transmitted
+- Privacy audit log added to consent_logs table
+
+SignBridge — Implementation Document
+Page 22
+Phase 3
+Beta Launch  ·  Weeks 9–12
+Objectives
+■ Ship sign language avatar renderer (Three.js animated figure).
+■ Add Microsoft Teams Web adapter.
+■ Replace cloud Whisper with self-hosted instance for privacy and cost.
+■ Tab audio capture fallback for platforms without DOM captions.
+■ Public beta release to accessibility community testers.
+Sign Avatar
+■ Three.js skeleton avatar with precomputed ISL keyframe library
+■ AvatarPanel component in overlay — resizable, moveable
+■ avatar_frame WebSocket event — gloss → keyframes mapping
+■ Speed control (0.5x to 2x) with Redux state
+Teams Web adapter
+■ Microsoft Teams Web DOM inspection and selector map
+■ Handle Teams' React virtual DOM (MutationObserver strategy)
+■ Test overlay positioning with Teams' fullscreen mode
+Self-hosted Whisper
+■ Deploy Whisper large-v3 on g4dn.xlarge GPU instance
+■ Kubernetes Deployment + HPA for GPU pod scaling
+■ Latency benchmark: target < 800ms P95
+■ Fallback to OpenAI API if GPU pod unhealthy
+Tab audio fallback
+■ Background service worker tabCapture relay via offscreen document
+■ PCM chunking + base64 encoding pipeline
+■ Platform adapter reports hasNativeCaptions() boolean to trigger fallback
+Beta release
+■ Chrome Web Store developer account setup
+■ Privacy policy page at signbridge.io/privacy
+■ Beta tester onboarding — 50 users from deaf community orgs
+■ Feedback widget embedded in overlay popup
+
+SignBridge — Implementation Document
+Page 23
+Deliverables
+■ ✓ Sign avatar renders ISL animations in real-time from speech input
+■ ✓ Teams Web adapter installed and overlay verified
+■ ✓ Self-hosted Whisper < 800ms P95 latency on production data
+■ ✓ Beta extension submitted to Chrome Web Store (review pending)
+■ ✓ 50+ beta testers onboarded with feedback loop
+Phase 3.md — Phase Markdown File
+# Phase 3 — Beta Launch
+## Weeks 9–12
+### Goals
+- Three.js sign avatar in AvatarPanel
+- Microsoft Teams Web adapter
+- Self-hosted Whisper on GPU Kubernetes pod
+- Tab audio capture fallback
+- Chrome Web Store beta submission
+### Sprint Breakdown
+**Week 9:** Three.js avatar skeleton, keyframe library, AvatarPanel UI
+**Week 10:** Teams adapter, MutationObserver strategy for React DOM
+**Week 11:** Self-hosted Whisper k8s deployment, latency benchmarking
+**Week 12:** Tab audio fallback, Web Store submission, beta onboarding
+### Acceptance Criteria
+- Avatar plays ISL animation within 500ms of speech transcript
+- Teams overlay visible and non-overlapping with Teams UI chrome
+- Whisper P95 < 800ms on 10-second audio clips
+- Chrome Web Store review submitted with privacy policy URL
+### Beta KPIs
+- 50 active beta testers
+- Caption accuracy rating >= 4.0/5.0 from user survey
+- Zero critical privacy bugs in audit
+### Risks This Phase
+- Teams DOM changes frequently — add selector version pinning
+- Avatar keyframe library requires ISL expert validation
+
+SignBridge — Implementation Document
+Page 24
+Phase 4
+Production v1.0  ·  Weeks 13–20
+Objectives
+■ Kubernetes autoscaling and full production hardening.
+■ Edge inference: run GNN and TTS in-browser via ONNX Runtime Web.
+■ Firefox and Edge browser ports.
+■ Additional sign languages (BSL, TSL — Tamil Sign Language).
+■ Chrome Web Store public launch.
+Edge inference
+■ Export GNN model to ONNX format
+■ ONNX Runtime Web integration in extension (WebAssembly backend)
+■ Benchmark in-browser GNN vs server-side: target < 120ms
+■ Progressive fallback: edge → server if device too slow
+Browser ports
+■ Firefox WebExtension port (MV2 compatible manifest)
+■ Microsoft Edge port (Chromium-based, minimal changes)
+■ Cross-browser test suite with Playwright
+Additional sign languages
+■ BSL (British Sign Language) dataset + GNN fine-tune
+■ TSL (Tamil Sign Language) dataset acquisition from ISLRTC
+■ Language selector in extension popup: ASL / ISL / BSL / TSL
+Production hardening
+■ Kubernetes HPA tuned with real traffic data from beta
+■ PagerDuty alerting on P95 latency > 1s
+■ Sentry error tracking in extension + backend
+■ Load test: 500 concurrent sessions @ 30fps landmark streams
+■ OWASP security audit of API gateway
+Launch
+■ Chrome Web Store public listing with accessibility screenshots
+■ Landing page signbridge.io with demo video
+■ Press release to accessibility tech communities
+■ Pricing: free tier (15 min/day) + Pro tier (unlimited)
+
+SignBridge — Implementation Document
+Page 25
+Deliverables
+■ ✓ ONNX Runtime edge inference < 120ms for GNN on mid-range laptop
+■ ✓ Firefox + Edge extensions published to respective stores
+■ ✓ BSL and TSL sign languages available in language selector
+■ ✓ 500-concurrent-session load test passing P95 < 1s
+■ ✓ Chrome Web Store public launch (v1.0.0)
+Phase 4.md — Phase Markdown File
+# Phase 4 — Production v1.0
+## Weeks 13–20
+### Goals
+- ONNX Runtime Web for edge GNN inference
+- Firefox + Edge ports
+- BSL + TSL sign language support
+- Full Kubernetes production hardening
+- Chrome Web Store public launch
+### Sprint Breakdown
+**Week 13–14:** ONNX export, in-browser benchmark, progressive fallback
+**Week 15–16:** Firefox MV2 port, Edge port, cross-browser test suite
+**Week 17–18:** BSL/TSL datasets, GNN fine-tune, language selector
+**Week 19:** Production hardening, load test, security audit
+**Week 20:** Store listing, landing page, public launch
+### Acceptance Criteria
+- Edge inference P95 < 120ms on Intel i5 10th gen
+- Firefox + Edge extensions pass automated test suite
+- BSL accuracy >= 78% on BSLCP test set
+- Load test: 500 sessions, P95 caption latency < 1s
+- Zero High/Critical findings in OWASP audit
+### Business Model
+- Free tier: 15 min/day captions, no avatar
+- Pro tier ($9/mo): unlimited, avatar, all languages
+- Enterprise: self-hosted + SLA + ISL expert review
+### Future Roadmap (Post v1.0)
+- Native desktop app (Electron) for Zoom + Teams desktop clients
+- Real-time bidirectional avatar (signer visible to all participants)
+- LLM-powered meeting summarisation in sign-friendly format
+- Mobile companion app for note-taking and replay
+
+SignBridge — Implementation Document
+Page 26
+16 · Sign-to-Text Pipeline Pseudocode
+# sign_to_text_pipeline.py
+# Real-time sign language recognition pipeline
+async def sign_to_text_pipeline(video_stream, lang='en'):
+  # Step 1: Extract landmarks (privacy-safe, no raw video sent)
+  async for frame in video_stream:
+    landmarks = mediapipe_holistic.extract(frame)
+    # Only 543 3D points (face 468 + hands 42 + pose 33), not pixels
+    yield landmarks
+  # Step 2: Buffer frames into gesture windows
+  window = SlidingWindow(size=30, step=5)  # ~1 second at 30fps
+  async for landmark_batch in window.feed(landmarks):
+    # Step 3: GNN classifies gesture -> gloss token
+    gloss_token = gnn_model.predict(landmark_batch)  # e.g. 'HELLO'
+    confidence = gnn_model.confidence_score()
+    # Step 4: Accumulate gloss sequence
+    gloss_buffer.append(gloss_token)
+    # Step 5: Sentence boundary detection
+    if sentence_boundary_detector(gloss_buffer):
+      gloss_sequence = ' '.join(gloss_buffer)  # 'HELLO MY NAME ALICE'
+      # Step 6: Gloss -> natural language via mT5
+      natural_text = mt5_model.translate(
+        gloss_sequence, source='sign_gloss', target_lang=lang
+      )
+      # Step 7: Emit to WebSocket
+      await ws.emit('sign_event', {
+        'text': natural_text, 'confidence': confidence,
+        'lang': lang, 'timestamp': now()
+      })
+      gloss_buffer.clear()
+
+SignBridge — Implementation Document
+Page 27
+17 · Overlay Injection Pseudocode
+// content/index.ts — injected into meeting tab
+const detectPlatform = (): Platform => {
+  const url = window.location.href;
+  if (url.includes('meet.google.com')) return 'google-meet';
+  if (url.includes('zoom.us'))         return 'zoom';
+  if (url.includes('teams.microsoft')) return 'teams';
+  return 'unknown';
+};
+const injectOverlay = () => {
+  // Isolated container - meeting CSS cannot bleed into overlay
+  const host = document.createElement('div');
+  host.id = 'signbridge-root';
+  host.style.cssText = `
+    position: fixed; top: 0; left: 0;
+    width: 100vw; height: 100vh;
+    pointer-events: none; z-index: 999999;
+  `;
+  document.body.appendChild(host);
+  // Mount React into Shadow DOM (closed mode)
+  const shadowRoot = host.attachShadow({ mode: 'closed' });
+  ReactDOM.createRoot(shadowRoot).render(<OverlayApp />);
+};
+const platform = detectPlatform();
+const adapter  = loadAdapter(platform);
+// Strategy 1: Read native captions from DOM
+adapter.observeCaptions((captionText) => {
+  wsClient.emit('caption_from_dom', { text: captionText });
+});
+// Strategy 2: Tab audio fallback (if no DOM captions)
+if (!adapter.hasDOMCaptions()) {
+  chrome.tabCapture.capture({ audio: true }, (stream) => {
+    audioWorker.start(stream); // sends 3s chunks to STT service
+  });
+}
+// Always: webcam capture for sign language users
+navigator.mediaDevices.getUserMedia({ video: true }).then((stream) => {
+  videoWorker.start(stream); // extracts landmarks only, never raw video
+});
+injectOverlay();
+
+SignBridge — Implementation Document
+Page 28
+19 · Future Enhancements
+Enhancement
+Description
+Timeline
+Native desktop app
+Electron wrapper for Zoom Desktop + Teams Desktop clients (not
+web-only)
+v1.5
+Bidirectional avatar
+Real-time signing avatar visible to ALL participants, not just the deaf user's
+overlay
+v2.0
+LLM summarisation
+GPT-4/Claude summarises meeting in sign-friendly bullet points at
+session end
+v1.5
+Mobile companion
+iOS/Android app for captions, replay, and note-taking synced to session
+v2.0
+Speaker diarisation
+Attribute captions to specific speakers by voice fingerprint
+v1.5
+Custom vocabulary
+Users upload domain-specific terms (medical, legal) for improved
+accuracy
+v1.5
+Interpreter mode
+Human sign language interpreter video feed embedded in overlay for
+high-stakes meetings
+v2.0
+Offline mode
+Full ONNX edge inference with no server dependency for sensitive
+environments
+v2.0
+WCAG audit
+Formal WCAG 2.2 AA compliance audit and certification
+v1.0
+post-launch
+
+SignBridge — Implementation Document
+Page 29
+20 · Deployment Architecture
+Infrastructure Overview
+# Kubernetes cluster layout (AWS EKS)
+Namespaces:
+  signbridge-prod/
+  signbridge-staging/
+  signbridge-monitoring/
+Production workloads:
+  Deployment: gateway          (2-10 pods, t3.medium)
+  Deployment: stt-service      (1-8 pods, g4dn.xlarge GPU)
+  Deployment: slr-service      (1-6 pods, g4dn.xlarge GPU)
+  Deployment: tts-service      (1-6 pods, t3.large)
+  Deployment: sl-render        (1-4 pods, t3.medium)
+  Deployment: session-manager  (2-8 pods, t3.small)
+  StatefulSet: redis-cluster   (3 nodes, cache.r6g.large)
+  RDS: postgresql-primary      (db.r6g.large + read replica)
+  S3: signbridge-landmarks     (lifecycle: delete after 24h)
+Ingress:
+  AWS ALB -> gateway (HTTPS/WSS)
+  CloudFront -> static assets + TTS audio CDN
+CI/CD (GitHub Actions):
+  PR: lint + unit test + build
+  main merge: Docker build -> ECR push -> k8s rolling deploy
+  Staging deploy: auto on PR merge
+  Production deploy: manual approval gate
+Monitoring & Alerting
+Metric
+Tool
+Alert Threshold
+Caption end-to-end latency P95
+Prometheus + Grafana
+> 1000ms → PagerDuty
+GPU pod queue depth
+Prometheus
+> 10 items → scale-out trigger
+WebSocket connection count
+Prometheus
+> 10,000 → alert on-call
+STT error rate
+Sentry
+> 2% → alert on-call
+Consent DB write failures
+Prometheus
+Any failure → critical alert
+Landmark batch delete job
+CloudWatch
+Missed run → critical alert
+ SignBridge Implementation Document — Generated 30 March 2026

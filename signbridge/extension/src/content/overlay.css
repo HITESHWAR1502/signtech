@@ -1,0 +1,7 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+.signbridge-root {
+  /* Ensure shadow DOM gets base variables if necessary */
+}

@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>SignBridge Offscreen Media</title>
+    <!-- We will use MediaPipe from local scripts or CDN, but MV3 requires local or bundled code.
+         For this scaffolding, we'll assume the script is injected or bundled. -->
+  </head>
+  <body>
+    <video id="video-feed" autoplay playsinline style="display:none;"></video>
+    <canvas id="output-canvas" style="display:none;"></canvas>
+    <script src="../dist/offscreen.js"></script>
+  </body>
+</html>
